@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+*.so
+.claude/
+results_test/
+.DS_Store

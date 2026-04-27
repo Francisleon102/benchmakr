@@ -1,0 +1,5 @@
+Operation,Image,Width,Height,Pixels,Complexity,Runs,Serial_ms,Serial_std,Parallel_ms,Parallel_std,Speedup_CPU,GPU_ms,GPU_std,Speedup_GPU
+grayscale,lake-near-mountain-blue-sky-daytime,4896,3264,15980544,O(n),5,128.987,9.959,101.044,5.416,1.277,61.122,3.622,2.11
+blur,lake-near-mountain-blue-sky-daytime,4896,3264,15980544,O(n * k^2)  k=5,5,480.756,54.082,169.46,8.18,2.837,55.284,2.485,8.696
+histeq,lake-near-mountain-blue-sky-daytime,4896,3264,15980544,O(n)  — counting sort on pixel intensities,5,1157.324,553.587,645.751,88.804,1.792,104.611,10.529,11.063
+median,lake-near-mountain-blue-sky-daytime,4896,3264,15980544,O(n * k^2 * log k)  — sort per pixel window  k=5,5,5793.453,42.159,912.111,30.833,6.352,65.426,2.172,88.55

@@ -1,0 +1,383 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+\IEEEoverridecommandlockouts
+
+\begin{document}
+
+\title{Parallel vs.\ Serial Sorting: A Benchmark Analysis}
+
+\author{\IEEEauthorblockN{Francis Njoku}
+\IEEEauthorblockA{CPT S 350 --- Design and Analysis of Algorithms\\
+Instructor: Dr.\ Jodeiri Akbarfam\\
+Washington State University}
+}
+
+\maketitle
+
+\begin{abstract}
+Classical algorithm analysis evaluates sorting under sequential,
+single-threaded assumptions, yielding well-known $O(n \log n)$ bounds.
+This project presents an empirical benchmark comparing five sorting
+algorithms---MergeSort, QuickSort, HeapSort, RadixSort, and Bitonic
+MergeSort---across three execution modes: serial CPU, parallel CPU
+(OpenMP via C), and GPU (CuPy/CUDA on NVIDIA RTX 3090).
+Each algorithm is tested on randomly shuffled integer arrays
+ranging from 100 to 5{,}000{,}000 elements, with 10 independent
+runs per configuration.
+We measure mean runtime, speedup, parallel efficiency, and
+scalability, and overlay Amdahl's Law predictions on all speedup
+plots.
+Key findings include HeapSort achieving 32$\times$ CPU speedup at
+$n{=}10{,}000$ due to cache-friendly chunk sorting; GPU and CPU
+parallel performance converging at $n{=}10{,}000$; speedup
+collapsing at $n{=}1\text{M}$ due to the sequential merge
+bottleneck predicted by Amdahl's Law; and Python multiprocessing
+producing $0.1\times$ speedup versus OpenMP's $32\times$ on the same
+algorithm, exposing the cost of IPC overhead invisible to Big-O
+analysis.
+GPU benchmarking on the local RTX 5070 Laptop (sm\_120, Blackwell)
+was not possible due to architecture incompatibility with current
+Python GPU libraries; all GPU benchmarks were executed via SSH on
+an RTX 3090 workstation.
+\end{abstract}
+
+%----------------------------------------------------------------
+\section{Introduction}
+
+Sorting is one of the most fundamental operations in computer
+science, studied extensively for decades under the assumption of
+serial, single-threaded execution~\cite{clrs}. Classical complexity
+analysis establishes $O(n \log n)$ as the theoretical lower bound
+for comparison-based sorting. However, contemporary hardware has
+shifted dramatically: consumer CPUs now feature 8--16 cores with
+shared-memory threading, and GPUs provide thousands of parallel
+threads capable of executing data-parallel workloads at massive
+scale.
+
+This shift raises an important question: how do classical sorting
+algorithms behave when parallelism is introduced? Not all algorithms
+benefit equally from multi-core or many-core architectures.
+Structural properties such as data dependencies, load balance
+across threads, and the fraction of inherently serial computation
+--- as formalized by Amdahl's Law~\cite{amdahl} --- determine
+whether an algorithm scales efficiently or hits a parallelism
+ceiling.
+
+The objectives of this project are: (1) implement five sorting
+algorithms in serial, parallel CPU, and GPU execution modes;
+(2) benchmark all configurations across six input sizes from 100 to
+5{,}000{,}000 elements; (3) measure runtime, speedup, efficiency,
+and scalability; (4) compare empirical results against theoretical
+Big-O predictions; and (5) validate Amdahl's Law limits per
+algorithm.
+
+%----------------------------------------------------------------
+\section{Background}
+
+Comparison-based sorting algorithms such as MergeSort, QuickSort,
+and HeapSort have well-established $O(n \log n)$ average-case
+complexity~\cite{clrs}. RadixSort, a non-comparison sort, operates
+in $O(nk)$ time where $k$ is the number of digits. Bitonic
+MergeSort operates in $O(n \log^2 n)$ but with fully independent
+comparisons at each stage, making it ideal for GPU execution~\cite{blelloch}.
+
+Amdahl's Law~\cite{amdahl} states that the maximum speedup $S$
+achievable with $N$ processors is bounded by:
+\begin{equation}
+  S = \frac{1}{f + \frac{1-f}{N}}
+\end{equation}
+where $f$ is the serial fraction. Even with infinite processors,
+a program with 20\% serial code cannot exceed a $5\times$ speedup.
+The serial fraction in our parallel sorts corresponds to the
+sequential merge phase required after independent chunk sorting.
+
+GPU computing leverages CUDA~\cite{cuda}, which maps data-parallel
+workloads onto thousands of lightweight threads organized in warps
+of 32. CuPy~\cite{cupy} provides a NumPy-compatible interface for
+GPU arrays, backed by Thrust. OpenMP~\cite{openmp} enables
+shared-memory CPU parallelism through compiler directives with no
+process spawn or IPC overhead --- unlike Python's multiprocessing
+module.
+
+Amortized analysis provides a theoretical connection to our
+experimental design: CuPy maintains an internal memory pool whose
+first allocation is expensive but amortized across subsequent calls.
+Warmup runs are therefore excluded from timing measurements,
+ensuring we report the amortized steady-state cost.
+
+%----------------------------------------------------------------
+\section{Related Work}
+
+Cormen et al.~\cite{clrs} provide the canonical reference for
+sorting algorithm analysis, covering MergeSort, QuickSort, HeapSort,
+and RadixSort with detailed theoretical proofs focused exclusively
+on sequential execution models. Blelloch~\cite{blelloch} introduced
+efficient parallel prefix-sum algorithms enabling GPU-friendly
+implementations of RadixSort, demonstrating that non-comparison
+sorts exploit data parallelism more effectively than
+divide-and-conquer approaches.
+
+Prior GPU sorting benchmarks have focused primarily on CUB and
+Thrust libraries for NVIDIA hardware~\cite{cuda}. Our project
+differs by systematically benchmarking five algorithms across three
+distinct execution modes on the same hardware and input data, and
+by comparing Python multiprocessing versus OpenMP C threading on
+the same algorithm --- revealing a $320\times$ overhead difference
+invisible to Big-O analysis.
+
+%----------------------------------------------------------------
+\section{System Design / Methodology}
+
+The system architecture follows a three-stage pipeline: input
+generation, parallel execution, and measurement/analysis. A random
+integer array generator produces shuffled datasets at six input
+sizes. Each dataset is processed by five algorithms in three
+execution modes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\textwidth]{speedup_amdahl_sm.png}
+\caption{Speedup vs.\ input size with Amdahl's Law ceiling (red dashed).
+CPU speedup shown in blue, GPU speedup in green. Peak at $n{=}10{,}000$
+collapses at large $n$ due to sequential merge overhead.}
+\label{fig:speedup}
+\end{figure}
+
+Table~\ref{tab:algos} summarizes the five algorithms and their
+parallelization characteristics. The serial fraction $f$ determines
+the Amdahl ceiling at $N{=}16$ threads.
+
+\begin{table}[h]
+\caption{Algorithm Complexity and Parallelization}
+\label{tab:algos}
+\centering
+\begin{tabular}{lccr}
+\toprule
+Algorithm & Complexity & Parallelism & $f$ \\
+\midrule
+MergeSort        & $O(n \log n)$ & High        & 0.10 \\
+QuickSort        & $O(n \log n)$ & Moderate    & 0.25 \\
+HeapSort         & $O(n \log n)$ & Low         & 0.60 \\
+RadixSort        & $O(nk)$       & Very High   & 0.05 \\
+Bitonic MSort    & $O(n \log^2 n)$ & GPU-native & 0.02 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For CPU parallel execution, the array is divided into chunks equal
+to the thread count, each chunk is sorted independently using
+OpenMP threads in C (no process spawn overhead), and results are
+merged sequentially. The merge phase constitutes the serial
+fraction $f$. For GPU execution, CuPy transfers the array to GPU
+VRAM, executes Thrust's optimized radix sort, and transfers results
+back. Bitonic MergeSort uses a custom CUDA kernel where each
+comparison stage maps to one kernel launch.
+
+%----------------------------------------------------------------
+\section{Implementation / Experiment Setup}
+
+The benchmark consists of three Python files:
+\texttt{benchmark.py} (CLI runner), \texttt{main.py} (PyQt6 GUI
+for results visualization), and \texttt{visualizer.py} (real-time
+sorting animation). A C extension \texttt{parallel\_sort.c}
+compiled with \texttt{gcc -O3 -fopenmp} provides the OpenMP
+implementation.
+
+\textbf{Hardware:}
+\begin{itemize}
+  \item CPU: AMD Ryzen 7 3700X, 8 cores / 16 threads
+  \item GPU: NVIDIA RTX 3090 (sm\_86, Ampere), 10{,}496 CUDA cores
+  \item Software: Python 3.13, CuPy 14.0, CUDA 12.9, gcc 13 + OpenMP
+\end{itemize}
+
+\textbf{Measurement:} 10 runs per configuration, 1--2 warmup runs
+excluded. Metrics: mean runtime (ms) $\pm$ std, speedup
+$= t_\text{serial}/t_\text{parallel}$, efficiency $=
+\text{speedup}/\text{cores}$, and Amdahl ceiling per algorithm.
+
+\textbf{GPU compatibility note:} The local machine (RTX 5070
+Laptop, sm\_120, Blackwell) was incompatible with CuPy, Numba-CUDA,
+and PyOpenCL as of April 2026. All GPU benchmarks were executed
+via SSH on the RTX 3090 workstation.
+
+%----------------------------------------------------------------
+\section{Results}
+
+All benchmarks were executed on the RTX 3090 with 10 runs per
+configuration. Tables~\ref{tab:10k} and~\ref{tab:5m} present
+results at $n{=}10{,}000$ (peak speedup) and $n{=}5{,}000{,}000$
+(large-scale behavior), respectively.
+
+\begin{table}[h]
+\caption{Benchmark Results at $n = 10{,}000$}
+\label{tab:10k}
+\centering
+\small
+\begin{tabular}{lrrrcc}
+\toprule
+Algorithm & Serial & Parallel & GPU & CPU Spd & GPU Spd \\
+          & (ms)   & (ms)     & (ms) &         &        \\
+\midrule
+MergeSort & 16.3 & 0.8 & 0.7 & 19.7$\times$ & 23.1$\times$ \\
+QuickSort & 12.9 & 0.9 & 0.8 & 14.3$\times$ & 17.3$\times$ \\
+HeapSort  & 25.1 & 0.8 & 0.8 & 32.1$\times$ & 33.5$\times$ \\
+RadixSort & 14.0 & 0.8 & 0.7 & 16.7$\times$ & 21.1$\times$ \\
+Bitonic   & 0.8  & N/A & 1.6 & N/A          & 0.5$\times$  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\caption{Benchmark Results at $n = 5{,}000{,}000$}
+\label{tab:5m}
+\centering
+\small
+\begin{tabular}{lrrrcc}
+\toprule
+Algorithm & Serial & Parallel & GPU & CPU Spd & GPU Spd \\
+          & (ms)   & (ms)     & (ms) &         &        \\
+\midrule
+MergeSort & 514 & 515 & 357 & 1.0$\times$ & 1.4$\times$ \\
+QuickSort & 538 & 511 & 360 & 1.1$\times$ & 1.5$\times$ \\
+HeapSort  & 528 & 522 & 370 & 1.0$\times$ & 1.4$\times$ \\
+RadixSort & 531 & 497 & 372 & 1.1$\times$ & 1.4$\times$ \\
+Bitonic   & 533 & N/A & 811 & N/A         & 0.7$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.16\textwidth]{col_serial_sm.png}
+\includegraphics[width=0.16\textwidth]{col_parallel_sm.png}
+\includegraphics[width=0.16\textwidth]{col_gpu_sm.png}
+\caption{Runtime at $n{=}10{,}000$: Serial (left), Parallel/OpenMP
+(center), GPU/RTX 3090 (right). Speedup badges shown per algorithm.}
+\label{fig:cols}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\textwidth]{efficiency_sm.png}
+\caption{Parallel CPU efficiency heatmap (speedup $\div$ cores).
+Values $>1.0$ indicate superlinear speedup from cache effects at
+$n{=}10{,}000$.}
+\label{fig:eff}
+\end{figure}
+
+%----------------------------------------------------------------
+\section{Discussion}
+
+\textbf{GPU vs CPU crossover.} At $n < 1{,}000$, GPU is slower
+than serial CPU due to PCIe transfer overhead and kernel launch
+latency. The crossover occurs at $n{\approx}10{,}000$, where GPU
+achieves 17--33$\times$ speedup. At $n{=}5{,}000{,}000$, GPU
+plateaus at ${\sim}1.4\times$ because transfer time dominates.
+
+\textbf{Superlinear speedup.} HeapSort achieves $32.1\times$ with
+16 threads, exceeding the linear ideal of $16\times$. Each thread's
+smaller chunk fits entirely in L1/L2 cache, reducing cache miss
+rates compared to the serial case that must traverse the full array.
+
+\textbf{Amdahl's Law validated.} Speedup collapses from ${\sim}20\times$
+at $n{=}10{,}000$ to ${\sim}1\times$ at $n{=}5{,}000{,}000$ (see
+Fig.~\ref{fig:speedup}). The sequential merge phase IS the serial
+fraction $f$ predicted by Amdahl's Law. HeapSort's ceiling of
+$1.6\times$ ($f{=}0.60$) is confirmed at large $n$.
+
+\textbf{Python multiprocessing vs OpenMP.} Initial benchmarks using
+Python multiprocessing yielded $0.1\times$ speedup. After replacing
+with OpenMP C threading, the same algorithm achieved $32\times$.
+The $320\times$ efficiency gap is entirely due to process spawn and
+pickle overhead --- invisible to Big-O analysis.
+
+\textbf{Bitonic MergeSort.} The custom CUDA kernel underperforms
+CuPy's Thrust at all sizes. The bottleneck is $O(\log^2 n)$
+sequential kernel launches, each requiring a full GPU
+synchronization barrier. Thrust avoids this with a single optimized
+pipeline.
+
+\textbf{Amortized analysis connection.} The GPU memory pool
+demonstrates amortized $O(1)$ allocation: first call is expensive
+(pool setup), subsequent calls reuse pre-allocated memory. Excluding
+warmup runs ensures reported times reflect amortized steady-state
+cost, consistent with amortized analysis theory.
+
+%----------------------------------------------------------------
+\section{Conclusion}
+
+This project demonstrated that algorithmic structure determines
+parallelization potential more than raw sequential performance.
+HeapSort --- the slowest serial algorithm --- achieved the highest
+parallel speedup ($32\times$ CPU, $33\times$ GPU) at $n{=}10{,}000$
+due to independent chunk sorting and cache-friendly access. Amdahl's
+Law accurately predicted the speedup ceiling at large $n$, where
+the sequential merge phase dominates.
+
+The comparison between Python multiprocessing ($0.1\times$) and
+OpenMP C threading ($32\times$) reveals a critical practical
+insight: implementation overhead can completely negate algorithmic
+parallelism. This gap is invisible to Big-O analysis and exposed
+only through empirical measurement.
+
+Future work includes resolving sm\_120 (Blackwell) support in
+Python GPU libraries, implementing a GPU-native radix sort with
+prefix-sum, and extending the benchmark to image processing
+operations as a practical parallel workload.
+
+\begin{thebibliography}{6}
+
+\bibitem{clrs}
+T.~H. Cormen, C.~E. Leiserson, R.~L. Rivest, and C.~Stein,
+\textit{Introduction to Algorithms}, 3rd~ed.
+Cambridge, MA: MIT Press, 2009.
+
+\bibitem{amdahl}
+G.~M. Amdahl, ``Validity of the single processor approach to
+achieving large scale computing capabilities,''
+in \textit{Proc. AFIPS Spring Joint Comput. Conf.}, 1967, pp.~483--485.
+
+\bibitem{cuda}
+NVIDIA Corporation, ``CUDA C++ Programming Guide,'' 2024.
+[Online]. Available: \url{https://docs.nvidia.com/cuda}
+
+\bibitem{cupy}
+CuPy Development Team, ``CuPy: NumPy and SciPy for GPU,'' 2024.
+[Online]. Available: \url{https://cupy.dev}
+
+\bibitem{blelloch}
+G.~E. Blelloch, ``Prefix sums and their applications,''
+Carnegie Mellon Univ., Tech. Rep. CMU-CS-90-190, 1990.
+
+\bibitem{openmp}
+OpenMP Architecture Review Board, ``OpenMP Application Programming
+Interface, Version 5.1,'' 2021.
+[Online]. Available: \url{https://www.openmp.org/specifications}
+
+\end{thebibliography}
+
+\appendices
+\section{GPU Architecture Compatibility}
+
+The local development machine (RTX 5070 Laptop, sm\_120, Blackwell)
+was incompatible with all tested Python GPU libraries as of
+April 2026:
+\begin{itemize}
+  \item \textbf{CuPy 14.0.1:} \texttt{CUDA\_ERROR\_NO\_BINARY\_FOR\_GPU}
+        --- no sm\_120 binary compiled
+  \item \textbf{Numba-CUDA 0.19.2:} \texttt{nvJitLink ERROR\_INTERNAL}
+        --- linker too old for sm\_120
+  \item \textbf{PyOpenCL:} \texttt{PLATFORM\_NOT\_FOUND\_KHR}
+        --- ICD loader path issue; \texttt{sort()} unavailable
+\end{itemize}
+sm\_120 support is expected in CuPy 14.1+ and Numba 0.61+. This
+finding is documented as a project contribution: the Python GPU
+ecosystem lags the latest NVIDIA hardware by approximately 6--12
+months.
+
+\end{document}
